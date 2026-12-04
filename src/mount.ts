@@ -250,11 +250,15 @@ export async function mountDrupalStreaming(
 	const wantDatabase = opts.database !== false;
 	const t0 = Date.now();
 	const [idxRes, binRes, dbRes] = await Promise.all([
-		env.ASSETS.fetch(new URL(`https://a.local/${prefix}/core.json`)),
-		env.ASSETS.fetch(new URL(`https://a.local/${prefix}/core.bin.gz`)),
+		env.ASSETS.fetch(new URL(`https://a.local/${prefix}/core.json`), { signal: mountSignal() }),
+		env.ASSETS.fetch(new URL(`https://a.local/${prefix}/core.bin.gz`), {
+			signal: mountSignal()
+		}),
 		// `false as const` so the `dbRes.ok` check below still narrows this apart from a Response
 		wantDatabase
-			? env.ASSETS.fetch(new URL(`https://a.local/${dbPrefix}/site.sqlite`))
+			? env.ASSETS.fetch(new URL(`https://a.local/${dbPrefix}/site.sqlite`), {
+					signal: mountSignal()
+				})
 			: Promise.resolve({ ok: false as const, skipped: true })
 	]);
 	if (!idxRes.ok || !binRes.ok) {
@@ -353,7 +357,9 @@ export async function mountDriver(
 	env: MountEnv,
 	root = '/drupal'
 ): Promise<DriverMountResult> {
-	const res = await env.ASSETS.fetch(new URL('https://a.local/driver.json'));
+	const res = await env.ASSETS.fetch(new URL('https://a.local/driver.json'), {
+		signal: mountSignal()
+	});
 	if (!res.ok) {
 		throw new Error(`driver.json not reachable: ${res.status}`);
 	}
@@ -366,4 +372,14 @@ export async function mountDriver(
 		bytes += source.length;
 	}
 	return { files: Object.keys(files).length, bytes };
+}
+
+/**
+ * M2 (follow-up 7): every mount fetch carries a deadline, so a fetch the platform holds (the output
+ * gate behind a pending write, or an asset that never answers) fails the boot typed instead of
+ * waiting out the invocation. The signal covers the body read too: an aborted fetch errors its stream.
+ */
+export const MOUNT_FETCH_DEADLINE_MS = 10_000;
+function mountSignal(): AbortSignal {
+	return AbortSignal.timeout(MOUNT_FETCH_DEADLINE_MS);
 }

@@ -410,3 +410,46 @@ describe('mountDriver', () => {
 		);
 	});
 });
+
+describe('mount fetch deadlines', () => {
+	/** a Fetcher that keeps the signal each request carried */
+	function signalled(bodies: Record<string, BodyInit>) {
+		const signals = new Map<string, AbortSignal | null | undefined>();
+		const ASSETS = {
+			fetch: async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+				const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
+				signals.set(path, init?.signal);
+				const body = bodies[path];
+				return body === undefined
+					? new Response('missing', { status: 404 })
+					: new Response(body, { status: 200 });
+			}
+		} as unknown as Fetcher;
+		return { signals, ASSETS };
+	}
+
+	it('gives the core index, the core bundle and the database an abort signal', async () => {
+		const gz = await gzip(new TextEncoder().encode('x'));
+		const env = signalled({
+			'/drupal/core.json': JSON.stringify([{ p: 'a.txt', o: 0, l: 1, m: 1700000000 }]),
+			'/drupal/core.bin.gz': gz,
+			'/drupal/site.sqlite': 'db'
+		});
+		await mountDrupalStreaming({ FS: fakeFs() }, env);
+		expect([...env.signals.keys()].sort()).toEqual([
+			'/drupal/core.bin.gz',
+			'/drupal/core.json',
+			'/drupal/site.sqlite'
+		]);
+		for (const signal of env.signals.values()) {
+			expect(signal).toBeInstanceOf(AbortSignal);
+			expect(signal!.aborted).toBe(false);
+		}
+	});
+
+	it('gives driver.json an abort signal', async () => {
+		const env = signalled({ '/driver.json': JSON.stringify({ 'a.php': 'x' }) });
+		await mountDriver({ FS: fakeFs() }, env);
+		expect(env.signals.get('/driver.json')).toBeInstanceOf(AbortSignal);
+	});
+});
