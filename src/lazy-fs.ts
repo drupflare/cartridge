@@ -15,6 +15,7 @@
  */
 
 import { inflateSync } from 'fflate';
+import { MountError } from './errors';
 import { maskEnter, maskExit } from './mask';
 import { mkdirp, type MountFS } from './mount';
 
@@ -319,6 +320,16 @@ export async function mountDrupalLazy(
 	// resident for the life of the isolate; each is one whole layer, compressed
 	const blobs = layerData.map((d) => d.blob);
 	const index = _mergeLayerIndexes(layerData);
+	// a short blob otherwise fails as "unexpected EOF" on the first open of the file it cuts
+	const short = index.find((e) => e.o + e.c > blobs[e.__layer!]!.length);
+	if (short) {
+		const layer = layers[short.__layer!]!.name;
+		const size = blobs[short.__layer!]!.length;
+		throw new MountError(
+			`${short.p} ends at ${short.o + short.c}, past the ${size} bytes of layer ${layer}`,
+			'mount.layer-short'
+		);
+	}
 	const tFetch = Date.now();
 
 	/**

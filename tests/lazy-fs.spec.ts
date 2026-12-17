@@ -653,6 +653,21 @@ describe('mountDrupalLazy: the eviction budget', () => {
 describe('mountDrupalLazy: layers', () => {
 	beforeEach(() => resetMask());
 
+	it('refuses an index that reaches past its blob, before it creates a node', async () => {
+		// the drangler dev failure: a pinned blob under an index built from another pack
+		const { index, blob } = packLayer({ 'a.php': 'AAAA', 'b.php': 'BBBB' });
+		const env = assets({
+			'/drupal-pf/core.pf.json': JSON.stringify(index),
+			'/drupal-pf/core.pf.bin': blob.subarray(0, blob.length - 4)
+		});
+		const fs = fakeFs();
+		await expect(mountDrupalLazy({ FS: fs } as LazyBinary, env, {})).rejects.toMatchObject({
+			code: 'mount.layer-short',
+			message: expect.stringContaining('b.php')
+		});
+		expect(() => fs.lookupPath('/drupal/a.php')).toThrow();
+	});
+
 	it('inflates each entry from ITS OWN layer blob', async () => {
 		// the sharp case: both members sit at offset 0 of their own blob, so a mount that always
 		// reached for blobs[0] would hand back the wrong file's bytes and throw nothing
