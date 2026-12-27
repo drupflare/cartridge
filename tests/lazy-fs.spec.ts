@@ -263,7 +263,17 @@ function fakeFs(): FakeFs {
 	const make = (): MemfsNode => ({
 		contents: null,
 		usedBytes: 0,
-		node_ops: { setattr: () => {} },
+		node_ops: {
+			// MEMFS resizes on setattr, which is what O_TRUNC goes through
+			setattr: (node: MemfsNode, attr: { size?: number }) => {
+				if (attr.size === undefined) return;
+				node.contents =
+					attr.size === 0
+						? null
+						: (node.contents ?? new Uint8Array(0)).slice(0, attr.size);
+				node.usedBytes = attr.size;
+			}
+		},
 		stream_ops: baseStreamOps
 	});
 	const fs: FakeFs = {
@@ -488,6 +498,20 @@ describe('mountDrupalLazy: the patched stream ops', () => {
 		readAll(nodeAt(fs, '/drupal/a.php'));
 		expect(maskStats().enters).toBe(before + 1);
 		expect(maskDepth()).toBe(0);
+	});
+
+	it('does not bring the packed bytes back when a never-read file is truncated and rewritten', async () => {
+		const { fs } = await mount(oneLayer({ 'a.php': 'a much longer packed file' }));
+		const node = nodeAt(fs, '/drupal/a.php');
+		// what writeFile over an existing file does: truncate, then write from 0
+		(node.node_ops as { setattr(n: LazyNode, a: { size: number }): void }).setattr(node, {
+			size: 0
+		});
+		const stream: LazyStream = { node, position: 0 };
+		const bytes = new TextEncoder().encode('short');
+		node.stream_ops.write(stream, bytes, 0, bytes.length, 0);
+		expect(readAll(node)).toBe('short');
+		expect(node.cfwDirty).toBe(true);
 	});
 
 	it('materialises on llseek, and resolves all three whences', async () => {

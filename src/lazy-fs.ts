@@ -139,6 +139,11 @@ export interface LazyNode extends MemfsNode {
 	cfwEvicted?: boolean;
 }
 
+/** MEMFS's own node ops, narrowed to the one the lazy mount wraps */
+interface NodeOps {
+	setattr(node: MemfsNode, attr: { size?: number }): unknown;
+}
+
 /** An open file, narrowed to what the patched ops touch. */
 export interface LazyStream {
 	node: LazyNode;
@@ -502,6 +507,21 @@ export async function mountDrupalLazy(
 	const baseNodeOps = probe.node_ops;
 	FS.unlink('/drupal/.cfw-probe');
 
+	// a resize (O_TRUNC on rewrite) must not be undone by a later first inflate of the old bytes
+	const lazyNodeOps = {
+		...(baseNodeOps as NodeOps),
+		setattr(node: LazyNode, attr: { size?: number }) {
+			if (attr.size !== undefined) {
+				if (attr.size !== 0) materialise(node);
+				stats.residentBytes -= resident.get(node) ?? 0;
+				resident.delete(node);
+				node.cfwLoaded = true;
+				node.cfwDirty = true;
+			}
+			return (baseNodeOps as NodeOps).setattr(node, attr);
+		}
+	};
+
 	for (const e of index) {
 		const full = '/drupal/' + e.p;
 		const cut = full.lastIndexOf('/');
@@ -522,7 +542,7 @@ export async function mountDrupalLazy(
 		} catch {
 			continue; // already present, e.g. the driver was mounted first
 		}
-		node.node_ops = baseNodeOps;
+		node.node_ops = lazyNodeOps;
 		node.stream_ops = lazyStreamOps;
 		node.cfwEntry = e;
 		node.cfwLoaded = false;
