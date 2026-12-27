@@ -1,6 +1,6 @@
 {
 	"name": "@drupflare/cartridge",
-	"version": "1.0.2",
+	"version": "1.0.1",
 	"type": "module",
 	"description": "Run a blocking wasm interpreter inside a Cloudflare Durable Object",
 	"main": "./src/index.ts",
